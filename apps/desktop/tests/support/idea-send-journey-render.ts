@@ -94,6 +94,7 @@ globalThis.fetch = async (input, init = {}) => {
   else if (path === "/api/settings") result = { ...sessionSettings, overrides: { modelId: model.id } };
   else if (path === "/api/evolve/status") result = { state: "ready", canInitialize: false };
   else if (path === "/api/evolve/runs") result = [];
+  else if (method === "GET" && /^\/api\/sessions\/[^/]+\/background-tasks$/u.test(path)) result = { tasks: [], counts: { active: 0, blocked: 0, paused: 0, completed: 0 } };
   else if (path === "/api/inbox") result = inbox;
   else if (path === "/api/projects") result = [inbox];
   else if (/^\/api\/projects\/[^/]+\/settings$/u.test(path)) result = sessionSettings;
@@ -120,7 +121,7 @@ globalThis.fetch = async (input, init = {}) => {
   } else if (/^\/api\/sessions\/[^/]+\/idea-tree\/research$/u.test(path)) result = { items: [] };
   else if (/^\/api\/sessions\/[^/]+\/idea-tree\/graph$/u.test(path)) result = { graph: null, hasIdeaTreeRun: false, treeIds: [] };
   else if (/^\/api\/sessions\/[^/]+\/(configuration-requests)$/u.test(path)) result = { items: [] };
-  else if (/^\/api\/sessions\/[^/]+\/(artifact-reviews|reviewer-audit-tasks|artifacts|files|runs|artifact-outputs)$/u.test(path)) result = [];
+  else if (/^\/api\/sessions\/[^/]+\/(artifact-reviews|reviewer-audit-tasks|artifacts|files|runs|artifact-outputs|artifact-directory)$/u.test(path)) result = [];
   else if (/^\/api\/sessions\/[^/]+\/reviewer-specialist\/settings$/u.test(path)) {
     result = { automaticReviewEnabled: true, level: DEFAULT_REVIEWER_SPECIALIST_LEVEL };
   } else if (path === "/api/reviewer-specialist/settings") result = { enabled: true, feedbackPolicy: "auto" };

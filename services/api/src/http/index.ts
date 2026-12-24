@@ -41,7 +41,7 @@ import { sessionTrajectory, trajectoryMaxEvents } from "../trajectory.js";
 import { jiuwenSwarmConfigFromEnv, jiuwenSwarmWebBackend, webSettingsBackends, type JiuwenSwarmAgentConfig } from "../agent-run/jiuwenswarm-agent.js";
 import { configuredAgentExecutor } from "../agent-run/create-agent-run.js";
 import { hyperbotConfigFromEnv } from "../agent-run/hyperbot-agent.js";
-import { currentHyperbotConnection, resolveHyperbotConnection, writeHyperbotConnection } from "../agent-run/hyperbot-connection.js";
+import { currentHyperbotConnection, isManagedHyperbotConnection, resolveHyperbotConnection, writeHyperbotConnection } from "../agent-run/hyperbot-connection.js";
 import { recoverHyperbotRuns } from "../agent-run/hyperbot-run-recovery.js";
 import { handleHyperbotModelGateway } from "../agent-run/hyperbot-model-gateway.js";
 import { handleHyperbotSearchGateway } from "./hyperbot-search.js";
@@ -421,6 +421,7 @@ import {
   getActiveSessionRun,
   publishApprovalModeChange,
   publishResolvedPermissions,
+  retireSessionSchedulers,
   scheduleSessionRuns,
   sessionHasActiveRun,
   sessionHasActiveRunExceptConfigurationWait,
@@ -1869,7 +1870,7 @@ export function createApiServer(config = loadServerConfig(), dependencies: ApiSe
       }
       if (url.pathname.startsWith("/internal/evolve-runner/") && await handleEvolveRunner(request, response, url, {
         grants: evolveOrchestrator.runnerGrants,
-        runnerClient: (runnerId) => remoteCompute.runnerClient(runnerId),
+        runnerClient: (runnerId) => runnerId === "local" ? runnerClient : remoteCompute.runnerClient(runnerId),
         sessions: store,
       })) return;
 
@@ -2721,6 +2722,9 @@ export function createApiServer(config = loadServerConfig(), dependencies: ApiSe
       if (url.pathname === "/api/hyperbot/connection" && request.method === "PUT") {
         if (agentExecutor !== "hyperbot") {
           throw new ApiStatusError(409, "Hyperbot connection settings apply only when the Hyperbot backend is selected");
+        }
+        if (isManagedHyperbotConnection()) {
+          throw new ApiStatusError(409, "The bundled Hyperbot connection is managed by the Docker container");
         }
         const body = await readJson<Record<string, unknown>>(request);
         if (body === null || typeof body !== "object" || Array.isArray(body)) {
@@ -5567,6 +5571,11 @@ export function createApiServer(config = loadServerConfig(), dependencies: ApiSe
         sendJson(response, 200, store.listSessionArtifactOutputs(artifactOutputsMatch[1]!));
         return;
       }
+      const artifactDirectoryMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/artifact-directory$/);
+      if (artifactDirectoryMatch && request.method === "GET") {
+        sendJson(response, 200, store.listSessionArtifactDirectory(artifactDirectoryMatch[1]!));
+        return;
+      }
       const artifactReviewsMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/artifact-reviews$/);
       if (artifactReviewsMatch && request.method === "GET") {
         const sessionId = artifactReviewsMatch[1]!;
@@ -6564,6 +6573,7 @@ export function createApiServer(config = loadServerConfig(), dependencies: ApiSe
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolveClose) => { resolveClosed = resolveClose; });
   const cleanup = () => cleanupPromise ??= (async () => {
+    await retireSessionSchedulers(store);
     reviewerAuditCoordinator.close();
     bootWorkAbort.abort();
     jiuwenSwarmWebSyncAbort.abort();

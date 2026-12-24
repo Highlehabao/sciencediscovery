@@ -58,6 +58,7 @@ import type {
   ArtifactReviewRun,
   ReviewerAuditTask,
   ReviewFeedback,
+  ReviewFeedbackDelivery,
   ArtifactAnnotation,
   ArtifactDerivation,
   ArtifactOrigin,
@@ -3661,11 +3662,18 @@ export class SessionStore {
     if (!isRecord(value) || typeof value.enabled !== "boolean") {
       throw new Error("Reviewer Specialist enabled must be a boolean");
     }
-    if (value.feedbackPolicy !== undefined && !isReviewerFeedbackPolicy(value.feedbackPolicy)) {
-      throw new Error("Reviewer Specialist feedback policy must be record, explain, suggest, or repair");
+    if (value.feedbackPolicy !== undefined) {
+      if (!isReviewerFeedbackPolicy(value.feedbackPolicy)) {
+        throw new Error("Reviewer Specialist feedback policy must be record, explain, suggest, or repair");
+      }
+      // Legacy persisted values stay readable, but new completed reviews are
+      // always read-only `record`. Reject any attempt to change the field so
+      // the stored metadata cannot advertise a behavior the runtime no longer has.
+      if (value.feedbackPolicy !== this.catalog.reviewerSpecialistFeedbackPolicy) {
+        throw new Error("Reviewer Specialist feedback policy is read-only; completed reviews always use record and the field cannot be changed");
+      }
     }
     this.catalog.reviewerSpecialistEnabled = value.enabled;
-    if (value.feedbackPolicy !== undefined) this.catalog.reviewerSpecialistFeedbackPolicy = value.feedbackPolicy;
     // Record that the user (or API) chose a value so the default-on migration
     // will not override an intentional opt-out on the next load.
     this.catalog.reviewerSpecialistDefaultOnMigrated = true;
@@ -6666,6 +6674,27 @@ export class SessionStore {
   }
 
   /**
+   * Every version of every Artifact visible in this Session's catalog.
+   *
+   * Returns the same `{ artifact, version }` pairs a client previously built by
+   * calling `listArtifacts` and then `listArtifactVersions` once per Artifact,
+   * avoiding the N×M request fan-out when listing many Sessions.
+   */
+  listSessionArtifactDirectory(sessionId: string): SessionArtifactOutput[] {
+    const session = this.getSession(sessionId);
+    if (!session) throw new SessionStoreHttpError("Session not found", 404);
+    const artifactsById = new Map(this.listArtifacts(sessionId).map((artifact) => [artifact.id, artifact]));
+    const outputs = this.catalog.artifactVersions.flatMap((version) => {
+      const artifact = artifactsById.get(version.artifactId);
+      return artifact ? [{ artifact, version } satisfies SessionArtifactOutput] : [];
+    });
+    return structuredClone(outputs).toSorted((left, right) =>
+      left.version.createdAt.localeCompare(right.version.createdAt)
+      || left.version.version - right.version.version,
+    );
+  }
+
+  /**
    * Declared Artifact versions that this Session's agent or subagents produced.
    *
    * The project-level Artifact catalog intentionally represents the latest
@@ -8885,6 +8914,7 @@ export class SessionStore {
     sessionId: string;
     settingsSnapshot: SessionRun["settingsSnapshot"];
     skillLibraryRefs?: SessionRun["skillLibraryRefs"];
+    workflowDiagnostics?: SessionRun["workflowDiagnostics"];
     uiLocale?: SessionRun["uiLocale"];
     webForceRefresh?: boolean;
   }): Promise<SessionRun> {
@@ -8917,6 +8947,7 @@ export class SessionStore {
           sessionReviewer: structuredClone(input.settingsSnapshot.sessionReviewer ?? this.getSessionReviewerSpecialistSettings(input.sessionId)),
         },
         ...(input.skillLibraryRefs?.length ? { skillLibraryRefs: structuredClone(input.skillLibraryRefs) } : {}),
+        ...(input.workflowDiagnostics ? { workflowDiagnostics: structuredClone(input.workflowDiagnostics) } : {}),
         ...(input.uiLocale ? { uiLocale: input.uiLocale } : {}),
         ...(input.webForceRefresh ? { webForceRefresh: true } : {}),
         status: "queued",
@@ -9873,13 +9904,34 @@ export class SessionStore {
     });
   }
 
-  async consumeReviewFeedback(sessionId: string, feedbackId: string): Promise<ReviewFeedback | undefined> {
+  async consumeReviewFeedback(
+    sessionId: string,
+    feedbackId: string,
+    delivery?: ReviewFeedbackDelivery,
+  ): Promise<ReviewFeedback | undefined> {
     this.assertSessionWritable(sessionId);
     return await this.mutateArray<ReviewFeedback, ReviewFeedback | undefined>(this.reviewFeedbackPath(sessionId), (items) => {
       const feedback = items.find((candidate) => candidate.id === feedbackId && candidate.status === "ready");
       if (!feedback) return undefined;
       feedback.status = "consumed";
       feedback.consumedAt = new Date().toISOString();
+      if (delivery) feedback.delivery = structuredClone(delivery);
+      return structuredClone(feedback);
+    });
+  }
+
+  /** Persistent delivery decision for a completed review batch, including
+   *  batches that stay ready because no model input carried them yet. */
+  async recordReviewFeedbackDelivery(
+    sessionId: string,
+    feedbackId: string,
+    delivery: ReviewFeedbackDelivery,
+  ): Promise<ReviewFeedback | undefined> {
+    this.assertSessionWritable(sessionId);
+    return await this.mutateArray<ReviewFeedback, ReviewFeedback | undefined>(this.reviewFeedbackPath(sessionId), (items) => {
+      const feedback = items.find((candidate) => candidate.id === feedbackId);
+      if (!feedback) return undefined;
+      feedback.delivery = structuredClone(delivery);
       return structuredClone(feedback);
     });
   }
@@ -9967,26 +10019,6 @@ export class SessionStore {
     const reviews = await this.listReviews(review.sessionId);
     reviews.push(review);
     await this.writeArray(this.reviewsPath(review.sessionId), reviews);
-  }
-
-  async appendReviewNotice(sessionId: string, reviews: ReviewRun[]): Promise<ChatMessage | undefined> {
-    const findings = reviews.flatMap((review) => review.findings);
-    if (!findings.length) return undefined;
-    return await this.appendMessage(
-      sessionId,
-      "assistant",
-      [
-        "Reviewer notice",
-        "",
-        ...findings.map((finding) => `- **${finding.code}**: ${finding.message}`),
-        "",
-        "The main agent must correct the work or explain, with record evidence, why a finding does not apply.",
-      ].join("\n"),
-      undefined,
-      undefined,
-      undefined,
-      "review_notice",
-    );
   }
 
   /** Record the part of an answer that had been written when the reader pressed

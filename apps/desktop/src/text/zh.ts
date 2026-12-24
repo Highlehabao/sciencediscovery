@@ -431,6 +431,12 @@ export const ZH = {
       queued: "排队中",
       running: "运行中",
     },
+    /** The background tasks summary the session list carries per row. */
+    backgroundStatus: {
+      blocked: "需要确认",
+      running: "运行中",
+      paused: "已暂停",
+    },
   },
 
   sessionBar: {
@@ -2791,6 +2797,7 @@ export const ZH = {
       },
       hyperbot: {
         heading: "Hyperbot 连接",
+        managed: "Docker 会自动启动内置的 Hyperbot 并管理连接。",
         intro:
           "当前版本运行在 Hyperbot 后端上，它连接一个需要单独部署的 Hyperbot 服务。这里的设置保存在本机，由本地服务栈读取，不需要再手工设置环境变量。",
         unsupported: "只有在选中 Hyperbot 后端时，这些设置才会生效。",
@@ -3096,6 +3103,7 @@ export const ZH = {
     /** The list shows every session's artifacts, so an empty list says the
      *  project has none rather than this session. */
     empty: "还没有产物。",
+    artifactsLoading: "正在加载产物…",
     filesEmpty: "工作区里还没有文件。",
     /** The note beside the heading of the open session's group. */
     currentSession: "当前会话",
@@ -3806,7 +3814,7 @@ export const ZH = {
 
   /** 用户反馈：填表、历史与回执。与 Web 端共用同一份共享层契约。 */
   feedback: {
-    entry: "我要反馈",
+    entry: "信息反馈",
     dialogTitle: "提交反馈",
     selectPlaceholder: "请选择",
     requiredHint: "出现频率和影响程度为必填项",
@@ -3931,6 +3939,77 @@ export const ZH = {
       phone: "手机号",
       idCard: "身份证号",
       email: "邮箱",
+    },
+  },
+
+  /** The session header's background-task entry and its compact popover. */
+  backgroundTasks: {
+    title: "后台任务",
+    entry: (count: number) => `${count} 个后台任务`,
+    entryAria: (count: number) => `后台任务 ${count} 个`,
+    open: "查看后台任务",
+    activeGroup: (count: number) => `进行中 · ${count}`,
+    endedGroup: (count: number) => `已结束 · ${count}`,
+    clear: "清空",
+    showMore: (count: number) => `显示其余 ${count} 个`,
+    showLess: "收起",
+    exitCode: (code: number) => `exit code: ${code}`,
+    empty: "暂无后台任务",
+    kind: {
+      evolve: "evolve 搜索",
+      idea: "Idea Tree 研究",
+      execution: "后台命令",
+    },
+    status: {
+      running: "运行中",
+      paused: "已暂停",
+      blocked: "需要确认",
+      completed: "已完成",
+      failed: "失败",
+      stopped: "已停止",
+      interrupted: "已中断",
+    },
+    duration: (hours: number, minutes: number, seconds: number) => {
+      const pad = (value: number) => String(value).padStart(2, "0");
+      if (hours > 0) return `${hours} 小时 ${pad(minutes)} 分 ${pad(seconds)} 秒`;
+      if (minutes > 0) return `${minutes} 分 ${pad(seconds)} 秒`;
+      return `${seconds} 秒`;
+    },
+    actions: {
+      stop: "停止",
+      stopAria: (title: string) => `停止「${title}」`,
+      confirmStop: "确认停止",
+      stopping: "正在停止…",
+      cancel: "取消",
+      confirmTitle: (title: string) => `确认停止「${title}」？`,
+      confirmBody: "停止后，这个后台任务会立即结束，已产生的进度不会再继续。",
+      confirmAria: (title: string) => `确认停止「${title}」`,
+      expand: "展开详情",
+      collapse: "收起详情",
+      failed: "操作未成功，请稍后重试。",
+    },
+    detail: {
+      title: "标题",
+      status: "状态",
+      kind: "类型",
+      startedAt: "开始时间",
+      finishedAt: "结束时间",
+      elapsed: "已用时间",
+      target: "关联目标",
+      id: "任务 ID",
+      summary: "摘要",
+      progress: "进度",
+      copy: "复制详情",
+      valueMissing: "—",
+    },
+    progress: {
+      currentOf: (current: number, total: number) => `${current} / ${total}`,
+      percent: (percent: number) => `${percent}%`,
+    },
+    notice: {
+      title: "后台任务通知",
+      fallback: "后台任务已结束",
+      finished: "后台任务已完成，Agent 将向你汇报结果。",
     },
   },
 };

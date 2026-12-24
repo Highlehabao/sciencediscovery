@@ -18,20 +18,18 @@
 # its prebuilt image and bind-mounted runtime paths. Both modes reuse the same
 # process ordering, health waits, and shutdown handling.
 #
-# Local mode defaults to Hyperbot. The existing Docker image defaults to
-# its bundled JiuwenSwarm runtime.
+# Both modes default to Hyperbot. Docker starts the runtime baked into its image.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: ./scripts/start-stack.sh --mode local [--jiuwenswarm | --no-jiuwenswarm | --hyperbot] [--no-build] [--no-node-build]
-       ./scripts/start-stack.sh --mode docker [--no-jiuwenswarm] [--no-build]
+       ./scripts/start-stack.sh --mode docker [--jiuwenswarm | --no-jiuwenswarm | --hyperbot] [--no-build]
 
   --mode local    read .env, optionally install/build, and use data/envs
                   (Hyperbot by default)
   --mode docker   use the prebuilt image environments and container checks
-                  (JiuwenSwarm by default, since the image always bakes it
-                  in; --no-jiuwenswarm opts out)
+                  (bundled Hyperbot by default)
   --no-build      skip install/build work (implicit in docker mode)
   --no-node-build skip only the Node install/build; still provision the Python
                   service environments, whose editable installs record absolute
@@ -48,7 +46,7 @@ Usage: ./scripts/start-stack.sh --mode local [--jiuwenswarm | --no-jiuwenswarm |
   --no-jiuwenswarm
                   run agent turns on the native loop instead in either mode.
                   Also settable as SCIENCE_AGENT_EXECUTOR=native.
-  --hyperbot      use an external Hyperbot headless service (local default).
+  --hyperbot      use Hyperbot (default); Docker can start the bundled runtime.
 
 Environment:
   SCIENCE_DISCOVERY_HEALTH_TIMEOUT_SECONDS
@@ -126,11 +124,6 @@ if [[ "$mode" != "local" && "$mode" != "docker" ]]; then
   usage >&2
   exit 2
 fi
-if [[ "$mode" == "docker" && "$backend_option" == "hyperbot" ]]; then
-  echo "--hyperbot requires --mode local." >&2
-  exit 2
-fi
-
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd -- "$script_dir/.." && pwd)"
 source "$script_dir/swarm-env.sh"
@@ -138,11 +131,7 @@ cd "$repository_root"
 
 configure_backend() {
   configure_swarm_environment
-  local default_backend=hyperbot
-  if [[ "$mode" == "docker" ]]; then
-    default_backend=jiuwenswarm
-  fi
-  local selected="${backend_option:-${SCIENCE_AGENT_EXECUTOR:-$default_backend}}"
+  local selected="${backend_option:-${SCIENCE_AGENT_EXECUTOR:-hyperbot}}"
   case "$selected" in
     jiuwenswarm)
       use_jiuwenswarm=1
@@ -162,6 +151,7 @@ configure_backend() {
 }
 
 pids=()
+declare -A pid_names=()
 health_attempts=50
 gateway_python=""
 memory_graph_python=""
@@ -704,7 +694,7 @@ prepare_docker() {
   data_dir="$(absolute_from_repository "$data_dir")"
   export SCIENCE_AGENT_DATA_DIR="$data_dir"
 
-  # JiuwenSwarm front door (SCIENCE_AGENT_ADAPTER=1 by default):
+  # The optional JiuwenSwarm front door:
   # same baked-environment convention as gateway_python, the adapter's own
   # venv the Dockerfile syncs into $envs_root/adapter.
   if [[ "${SCIENCE_AGENT_ADAPTER:-0}" == "1" ]]; then
@@ -837,6 +827,7 @@ start_stack() {
   "${runner_command[@]}" &
   pids+=("$!")
   local runner_pid="$!"
+  pid_names["$runner_pid"]="runner"
   if ! wait_healthy "runner" "$runner_url/health"; then
     echo "WARNING: local compute is unavailable; the workbench will remain accessible. Configure a remote Runner or repair local execution." >&2
   fi
@@ -857,7 +848,9 @@ start_stack() {
     SCIENCE_AGENT_MEMORY_GRAPH_NEO4J_HTTP="${SCIENCE_AGENT_MEMORY_GRAPH_NEO4J_HTTP:-http://127.0.0.1:7474}" \
     SCIENCE_AGENT_MEMORY_GRAPH_INTERNAL_TOKEN="${SCIENCE_AGENT_MEMORY_GRAPH_INTERNAL_TOKEN:-sciencediscovery-memory-graph-local}" \
     "$memory_graph_python" -m sciencediscovery_memory_graph.server &
-    pids+=("$!")
+    local memory_pid="$!"
+    pids+=("$memory_pid")
+    pid_names["$memory_pid"]="memory-graph"
     wait_healthy "memory-graph" "http://127.0.0.1:${SCIENCE_AGENT_MEMORY_GRAPH_PORT:-17674}/health"
   fi
 
@@ -872,6 +865,7 @@ start_stack() {
     node services/launcher/dist/source-evolve.js "$evolve_python" "$data_dir" "$evolve_state" &
     evolve_pid="$!"
     pids+=("$evolve_pid")
+    pid_names["$evolve_pid"]="evolve"
     if [[ "${SCIENCE_DISCOVERY_HEALTH_TIMEOUT_SECONDS:-}" =~ [^[:space:]] ]]; then
       evolve_attempts=$((SCIENCE_DISCOVERY_HEALTH_TIMEOUT_SECONDS * 5))
     fi
@@ -934,7 +928,9 @@ start_stack() {
     SCIENCE_AGENT_LEGACY_PORT="$legacy_port" \
     SCIENCE_AGENT_JIUWENSWARM_OVERRIDES=1 \
     "$adapter_python" -m sciencediscovery_adapter.server &
-    pids+=("$!")
+    local adapter_pid="$!"
+    pids+=("$adapter_pid")
+    pid_names["$adapter_pid"]="adapter"
     # The legacy API binds the legacy port; the adapter owns the public one. The
     # API reaches the adapter here when SCIENCE_AGENT_EXECUTOR=jiuwenswarm.
     export SCIENCE_AGENT_ADAPTER_URL="${SCIENCE_AGENT_ADAPTER_URL:-http://127.0.0.1:$public_port}"
@@ -942,6 +938,9 @@ start_stack() {
     api_command=(env "SCIENCE_AGENT_PORT=$legacy_port" "SCIENCE_AGENT_PUBLIC_PORT=$public_port" "${api_command[@]}")
   fi
 
+  if [[ "$mode" == "docker" && "${SCIENCE_AGENT_EXECUTOR:-}" == "hyperbot" ]]; then
+    api_command=(node "$script_dir/docker-hyperbot.mjs" "$repository_root" "$data_dir" "${api_command[@]}")
+  fi
   echo "Starting the control API..." >&2
   if [[ "$api_foreground" -eq 1 ]]; then
     "${api_command[@]}"
@@ -949,7 +948,9 @@ start_stack() {
   fi
 
   "${api_command[@]}" &
-  pids+=("$!")
+  local api_pid="$!"
+  pids+=("$api_pid")
+  pid_names["$api_pid"]="api"
 
   # Any Docker process exiting means the single-container stack is broken.
   set +e
@@ -958,10 +959,26 @@ start_stack() {
   for pid in "${pids[@]}"; do
     if [[ "$pid" != "$runner_pid" ]]; then essential_pids+=("$pid"); fi
   done
-  wait -n "${essential_pids[@]}"
-  local status=$?
+  local exited_pid="" status
+  if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
+    wait -n -p exited_pid "${essential_pids[@]}"
+    status=$?
+  else
+    wait -n "${essential_pids[@]}"
+    status=$?
+  fi
   set -e
-  echo "A ScienceDiscovery process exited with status $status; stopping the stack." >&2
+  local exited_name="unknown"
+  if [[ -n "$exited_pid" ]]; then
+    exited_name="${pid_names[$exited_pid]:-unknown}"
+  fi
+  if (( status > 128 )); then
+    local exited_signal
+    exited_signal="$(kill -l $((status - 128)) 2>/dev/null || echo unknown)"
+    echo "ScienceDiscovery process '$exited_name' (pid ${exited_pid:-unknown}) exited with status $status (signal $exited_signal); stopping the stack." >&2
+  else
+    echo "ScienceDiscovery process '$exited_name' (pid ${exited_pid:-unknown}) exited with status $status; stopping the stack." >&2
+  fi
   return "$status"
 }
 

@@ -918,6 +918,12 @@ export class ShellExecutions {
       ...(recoveryAttempt ? { recoveryContext: recoveryAttempt.context } : {}) };
     if (context) {
       execution.originalExecutionContext = context(execution.id);
+      // The command is public metadata for background task surfaces, but the
+      // private recovery context is not: store the command on the record at
+      // creation so legacy/private contexts are never projected into the public shape.
+      if (background === true && typeof execution.originalExecutionContext.code === "string") {
+        execution.command = execution.originalExecutionContext.code;
+      }
       if (execution.originalExecutionContext.toolCallId) {
         // A replay of one logical tool call has the same ID even after API restart.
         execution.id = `shell:${stableDigest({ ...owner, turnId: identity.turnId, toolCallId: execution.originalExecutionContext.toolCallId })}`;

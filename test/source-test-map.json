@@ -85,6 +85,18 @@
       ]
     },
     {
+      "source": "apps/desktop/src/api/background-tasks.ts",
+      "risk": "P2",
+      "owner": "desktop",
+      "tests": [
+        {
+          "source": "apps/desktop/tests/background-tasks-api.test.ts",
+          "layer": "ut",
+          "complexity": "C2"
+        }
+      ]
+    },
+    {
       "source": "apps/desktop/src/api/hyperbot.ts",
       "risk": "P1",
       "owner": "desktop",
@@ -233,6 +245,18 @@
           "source": "apps/desktop/tests/session-search.test.tsx",
           "layer": "ut",
           "complexity": "C3"
+        }
+      ]
+    },
+    {
+      "source": "apps/desktop/src/app/background-tasks.ts",
+      "risk": "P2",
+      "owner": "desktop",
+      "tests": [
+        {
+          "source": "apps/desktop/tests/background-tasks-helpers.test.ts",
+          "layer": "ut",
+          "complexity": "C2"
         }
       ]
     },
@@ -577,6 +601,18 @@
       ]
     },
     {
+      "source": "apps/desktop/src/app/use-background-tasks.ts",
+      "risk": "P1",
+      "owner": "desktop",
+      "tests": [
+        {
+          "source": "apps/desktop/tests/background-tasks-hook.test.ts",
+          "layer": "ut",
+          "complexity": "C3"
+        }
+      ]
+    },
+    {
       "source": "apps/desktop/src/app/use-build-identity.ts",
       "risk": "P1",
       "owner": "desktop",
@@ -906,6 +942,18 @@
           "source": "apps/desktop/tests/back-action.test.tsx",
           "layer": "ut",
           "complexity": "C1"
+        }
+      ]
+    },
+    {
+      "source": "apps/desktop/src/views/BackgroundTasksMenu.tsx",
+      "risk": "P1",
+      "owner": "desktop",
+      "tests": [
+        {
+          "source": "apps/desktop/tests/background-tasks-ui.test.tsx",
+          "layer": "ut",
+          "complexity": "C3"
         }
       ]
     },
@@ -4465,6 +4513,16 @@
           "source": "packages/schema/src/session.test.ts",
           "layer": "ut",
           "complexity": "C3"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
         }
       ]
     },
@@ -4939,6 +4997,28 @@
       ]
     },
     {
+      "source": "services/api/src/agent-notifications.ts",
+      "risk": "P1",
+      "owner": "api",
+      "tests": [
+        {
+          "source": "services/api/src/agent-notifications.test.ts",
+          "layer": "ut",
+          "complexity": "C2"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
+        }
+      ]
+    },
+    {
       "source": "services/api/src/agent-run/analysis-delivery.ts",
       "risk": "P2",
       "owner": "api",
@@ -5391,6 +5471,28 @@
       ]
     },
     {
+      "source": "services/api/src/bootstrap/platform.ts",
+      "risk": "P1",
+      "owner": "api",
+      "tests": [
+        {
+          "source": "services/api/src/bootstrap/platform.test.ts",
+          "layer": "ut",
+          "complexity": "C3"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
+        }
+      ]
+    },
+    {
       "source": "services/api/src/configuration/http.ts",
       "risk": "P1",
       "owner": "api",
@@ -5568,6 +5670,16 @@
           "source": "services/api/src/background-tasks-http.test.ts",
           "layer": "ut",
           "complexity": "C2"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
         }
       ]
     },
@@ -5846,6 +5958,28 @@
       ]
     },
     {
+      "source": "services/api/src/idea-tree/research.ts",
+      "risk": "P1",
+      "owner": "api",
+      "tests": [
+        {
+          "source": "services/api/src/idea-tree/research.test.ts",
+          "layer": "ut",
+          "complexity": "C3"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
+        }
+      ]
+    },
+    {
       "source": "services/api/src/mcp/llm-wiki-readiness.ts",
       "risk": "P2",
       "owner": "api",
@@ -5934,6 +6068,16 @@
           "source": "services/api/src/notification-dispatch.test.ts",
           "layer": "ut",
           "complexity": "C2"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
         }
       ]
     },
@@ -6249,6 +6393,16 @@
           "source": "services/api/src/shell-executions.test.ts",
           "layer": "ut",
           "complexity": "C3"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
         }
       ]
     },
@@ -6339,6 +6493,16 @@
           "source": "services/api/src/auto-approval-github.test.ts",
           "layer": "ut",
           "complexity": "C2"
+        },
+        {
+          "source": ".ci/scientific-paired.test.mjs",
+          "layer": "st",
+          "complexity": "C4"
+        },
+        {
+          "source": "test/api/evolve-lifecycle.st.test.ts",
+          "layer": "st",
+          "complexity": "C4"
         }
       ]
     },

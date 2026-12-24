@@ -408,6 +408,10 @@ export interface ModelGatewayLifecycle {
   pendingUserMessages?(): Array<Record<string, unknown>>;
   onToolBatch?(calls: readonly ModelTurn["toolCalls"][number][]): void;
   turnReviewFeedback?: string;
+  /** Pull feedback completed after this Run started, at each main-model turn. */
+  takeReviewFeedback?: () => string | undefined;
+  /** Called only after the model returned the turn that carried the feedback. */
+  reviewFeedbackDelivered?: (feedback: string) => void | Promise<void>;
   takeResearchGuidance?(): Promise<string | undefined>;
   /**
    * User messages steering the run while it is in flight. They are appended to
@@ -632,14 +636,32 @@ export function prepareModelGateway(
       : requestPolicy;
     // The Adapter sends the original prompt to the SDK. Add feedback on the
     // model wire only, so a consumed diagnostic cannot reappear in saved history.
-    const feedback = auxiliary ? undefined : lifecycle?.turnReviewFeedback;
+    const feedback = auxiliary ? undefined : [
+      lifecycle?.turnReviewFeedback,
+      lifecycle?.takeReviewFeedback?.(),
+    ].filter((value): value is string => Boolean(value)).join("\n\n") || undefined;
+    let reviewFeedbackApplied = false;
     if (feedback) {
       const index = history.findLastIndex(message => message.role === "user");
       if (index >= 0) {
         const message = history[index]!;
-        history[index] = { ...message, content: `${textOf(message.content)}\n\n${feedback}` };
+        history[index] = {
+          ...message,
+          content: Array.isArray(message.content)
+            ? [...message.content, { type: "text", text: feedback }]
+            : `${textOf(message.content)}\n\n${feedback}`,
+        } as HistoryMessage;
+        reviewFeedbackApplied = true;
       }
     }
+    const acknowledgeReviewFeedback = async (): Promise<void> => {
+      if (!reviewFeedbackApplied || !feedback || auxiliary) return;
+      try {
+        await lifecycle?.reviewFeedbackDelivered?.(feedback);
+      } catch (error) {
+        console.warn(`[review-feedback] delivery acknowledgement failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
     // Do not change the cached prefix, tool receipts, or Worker budget/finalization messages.
     if (!auxiliary && tools.length && history.at(-1)?.role === "tool" && lifecycle?.takeResearchGuidance) {
       const guidance = await lifecycle.takeResearchGuidance().catch(() => undefined);
@@ -1093,6 +1115,7 @@ export function prepareModelGateway(
         };
         const { turn, gatewayRecoveryAttempts, recoveryKind } = await streamTurnWithRecovery(streamCallbacks, visible);
         controller.signal.throwIfAborted();
+        await acknowledgeReviewFeedback();
         await recordInvalidArguments(turn, id);
         const invalid = invalidCalls(turn, gatewayRecoveryAttempts);
         publishToolBatch(turn, invalid);
@@ -1125,6 +1148,7 @@ export function prepareModelGateway(
         onWireDiagnostics: logWire,
       }, visible);
       controller.signal.throwIfAborted();
+      await acknowledgeReviewFeedback();
       await recordInvalidArguments(turn, id);
       const invalid = invalidCalls(turn, gatewayRecoveryAttempts);
       publishToolBatch(turn, invalid);

@@ -422,6 +422,12 @@ export const EN: Text = {
       queued: "Queued",
       running: "Running",
     },
+    /** The background tasks summary the session list carries per row. */
+    backgroundStatus: {
+      blocked: "Needs confirmation",
+      running: "Running",
+      paused: "Paused",
+    },
   },
 
   sessionBar: {
@@ -2764,6 +2770,7 @@ export const EN: Text = {
       },
       hyperbot: {
         heading: "Hyperbot connection",
+        managed: "Docker starts the bundled Hyperbot and manages its connection automatically.",
         intro:
           "This build runs on Hyperbot, a headless service you deploy separately. These settings are saved on this machine and read by the local stack; you do not need to set environment variables.",
         unsupported: "These settings apply only when the Hyperbot backend is selected.",
@@ -3066,6 +3073,7 @@ export const EN: Text = {
       files: "Workspace",
     },
     empty: "No artifacts yet.",
+    artifactsLoading: "Loading artifacts...",
     filesEmpty: "No files in the workspace yet.",
     /** The heading over the open Session's group of artifacts. */
     currentSession: "Current session",
@@ -3745,7 +3753,7 @@ export const EN: Text = {
   },
 
   feedback: {
-    entry: "Send feedback",
+    entry: "Feedback",
     dialogTitle: "Send feedback",
     selectPlaceholder: "Select one",
     requiredHint: "Frequency and impact are required",
@@ -3870,6 +3878,77 @@ export const EN: Text = {
       phone: "phone number",
       idCard: "ID number",
       email: "email",
+    },
+  },
+
+  /** The session header's background-task entry and its compact popover. */
+  backgroundTasks: {
+    title: "Background tasks",
+    entry: (count: number) => `${count} background ${count === 1 ? "task" : "tasks"}`,
+    entryAria: (count: number) => `${count} background ${count === 1 ? "task" : "tasks"}`,
+    open: "View background tasks",
+    activeGroup: (count: number) => `Active · ${count}`,
+    endedGroup: (count: number) => `Ended · ${count}`,
+    clear: "Clear",
+    showMore: (count: number) => `Show ${count} more`,
+    showLess: "Show less",
+    exitCode: (code: number) => `exit code: ${code}`,
+    empty: "No background tasks",
+    kind: {
+      evolve: "Evolve search",
+      idea: "Idea Tree research",
+      execution: "Background command",
+    },
+    status: {
+      running: "Running",
+      paused: "Paused",
+      blocked: "Needs confirmation",
+      completed: "Completed",
+      failed: "Failed",
+      stopped: "Stopped",
+      interrupted: "Interrupted",
+    },
+    duration: (hours: number, minutes: number, seconds: number) => {
+      const pad = (value: number) => String(value).padStart(2, "0");
+      if (hours > 0) return `${hours} h ${pad(minutes)} min ${pad(seconds)} s`;
+      if (minutes > 0) return `${minutes} min ${pad(seconds)} s`;
+      return `${seconds} s`;
+    },
+    actions: {
+      stop: "Stop",
+      stopAria: (title: string) => `Stop ${title}`,
+      confirmStop: "Confirm stop",
+      stopping: "Stopping…",
+      cancel: "Cancel",
+      confirmTitle: (title: string) => `Stop ${title}?`,
+      confirmBody: "Stopping ends this background task immediately; remaining work will not continue.",
+      confirmAria: (title: string) => `Confirm stopping ${title}`,
+      expand: "Expand details",
+      collapse: "Collapse details",
+      failed: "Action failed. Try again.",
+    },
+    detail: {
+      title: "Title",
+      status: "Status",
+      kind: "Kind",
+      startedAt: "Started",
+      finishedAt: "Finished",
+      elapsed: "Elapsed",
+      target: "Target",
+      id: "Task ID",
+      summary: "Summary",
+      progress: "Progress",
+      copy: "Copy details",
+      valueMissing: "—",
+    },
+    progress: {
+      currentOf: (current: number, total: number) => `${current} / ${total}`,
+      percent: (percent: number) => `${percent}%`,
+    },
+    notice: {
+      title: "Background task notice",
+      fallback: "Background task finished",
+      finished: "A background task finished; the Agent will report the result.",
     },
   },
 };

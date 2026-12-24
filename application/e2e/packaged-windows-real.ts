@@ -6,6 +6,14 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, type Response, type TestInfo } from "@playwright/test";
 
 import {
+  PACKAGED_L5_CLIENT_STARTUP_TIMEOUT_MS,
+  PACKAGED_L5_MODEL_CATALOG_READY_MESSAGE,
+  PACKAGED_L5_MODEL_CATALOG_READY_TIMEOUT_MS,
+  PACKAGED_L5_MODEL_CATALOG_REQUEST_TIMEOUT_MS,
+  waitForModelCatalogReady,
+} from "./packaged-l5-timeouts.ts";
+
+import {
   configureModelThroughFirstRunUi,
   configureModelThinkingThroughSettingsUi,
   createPackagedTestDirectory,
@@ -50,7 +58,7 @@ export async function prepareElectronRealSession(
       windowsL5: info,
       userDataDir,
       dataDir,
-      startupTimeoutMs: 240_000,
+      startupTimeoutMs: PACKAGED_L5_CLIENT_STARTUP_TIMEOUT_MS,
       windowSize: { width: 1_440, height: 960 },
     });
     ownedClient = client;
@@ -70,17 +78,16 @@ export async function prepareElectronRealSession(
     });
     if (expectEmptyModels) {
       // Public health can be ready just before the authenticated model catalog.
-      let catalog: unknown;
-      await expect.poll(async () => {
-        const models = await win.request.get(client.apiOrigin + "/api/models", { headers, timeout: 3_000 });
-        try {
-          if (models.ok()) catalog = await models.json();
-          return models.status();
-        } finally {
-          await models.dispose();
-        }
-      }, { message: "The authenticated model catalog must be ready", timeout: 15_000 }).toBe(200);
-      expect(catalog, "The test must start with an empty model catalog").toEqual([]);
+      const modelCatalog = await waitForModelCatalogReady({
+        apiOrigin: client.apiOrigin,
+        headers,
+        request: (url, init) => win.request.get(url, init),
+        message: PACKAGED_L5_MODEL_CATALOG_READY_MESSAGE,
+        timeoutMs: PACKAGED_L5_MODEL_CATALOG_READY_TIMEOUT_MS,
+        requestTimeoutMs: PACKAGED_L5_MODEL_CATALOG_REQUEST_TIMEOUT_MS,
+      });
+      expect(modelCatalog.status, PACKAGED_L5_MODEL_CATALOG_READY_MESSAGE).toBe(200);
+      expect(modelCatalog.catalog, "The test must start with an empty model catalog").toEqual([]);
     }
     await win.reload({ waitUntil: "domcontentloaded" });
 

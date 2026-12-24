@@ -90,12 +90,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
   else if (path === "/api/settings") result = { ...settings, overrides: {} };
   else if (path === "/api/evolve/status") result = { state: "ready", canInitialize: false };
   else if (path === "/api/evolve/runs") result = [];
+  else if (method === "GET" && /^\/api\/sessions\/[^/]+\/background-tasks$/u.test(path)) result = { tasks: [], counts: { active: 0, blocked: 0, paused: 0, completed: 0 } };
   else if (path === "/api/inbox" && method === "POST") result = inbox;
   else if (path === "/api/inbox") result = inbox;
   else if (path === "/api/projects") result = [inbox];
   else if (/^\/api\/projects\/[^/]+\/settings$/u.test(path)) result = settings;
   else if (/^\/api\/projects\/[^/]+\/sessions$/u.test(path) && method === "GET") result = [session];
-  else if (/^\/api\/sessions\/[^/]+\/(artifact-outputs|artifacts|execution-runs|files|runs)$/u.test(path)) {
+  else if (/^\/api\/sessions\/[^/]+\/(artifact-directory|artifact-outputs|artifacts|execution-runs|files|runs)$/u.test(path)) {
     result = path.endsWith("/runs") ? queued : [];
   } else if (method === "GET" && /^\/api\/sessions\/[^/]+\/idea-tree\/research$/u.test(path)) result = { items: [] };
   else if (method === "GET" && /^\/api\/sessions\/[^/]+\/idea-tree\/graph$/u.test(path)) result = { graph: null, hasIdeaTreeRun: false, treeIds: [] };

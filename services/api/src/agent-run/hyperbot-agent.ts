@@ -743,6 +743,10 @@ class HyperbotAgent implements NativeAgentHandle {
                 tools?.skillCount ?? 0, responseId, tools?.disclosedNames() ?? new Set<string>()),
             }),
             onUsage: (usage) => this.usage.record(usage),
+            ...(this.options.takeReviewFeedback
+              ? { takeReviewFeedback: this.options.takeReviewFeedback } : {}),
+            ...(this.options.reviewFeedbackDelivered
+              ? { reviewFeedbackDelivered: this.options.reviewFeedbackDelivered } : {}),
             // Hyperbot's own history cannot be written, so each task request
             // re-attaches every steer the user sent during this run.
             steerHistory: () => (this.options.steer?.all() ?? []).map(({ message }) => ({

@@ -32,6 +32,14 @@ export interface BackgroundTaskTarget {
 export interface BackgroundTaskView {
   id: string;
   kind: BackgroundTaskKind;
+  /** The command text for managed background executions. */
+  command?: string;
+  /** Shell family (bash, pwsh, shell) for an execution. */
+  shell?: string;
+  /** Exit code for a finished managed execution. */
+  exitCode?: number;
+  /** Bounded stdout/stderr detail for completed executions. */
+  output?: string;
   title: string;
   status: BackgroundTaskStatus;
   startedAt: string;
@@ -195,6 +203,13 @@ export function ideaTaskView(research: IdeaResearchState, options: ViewOptions =
   };
 }
 
+function shellName(command: string | undefined): string | undefined {
+  if (!command) return undefined;
+  if (/\b(?:pwsh|powershell)\b/iu.test(command)) return "pwsh";
+  if (/\bbash\b/iu.test(command)) return "bash";
+  return "shell";
+}
+
 export function executionTaskView(execution: AgentShellExecution, options: ViewOptions = {}): BackgroundTaskView {
   const now = options.now ?? Date.now();
   const startedAt = toIso(execution.startedAt ?? execution.queuedAt) ?? EPOCH_ISO;
@@ -209,7 +224,9 @@ export function executionTaskView(execution: AgentShellExecution, options: ViewO
   ].join(" · ");
   const elapsed = elapsedMs(startedAt, finishedAt, now);
   return {
-    id: execution.id, kind: "execution", title: `Execution ${execution.id}`, status, startedAt,
+    id: execution.id, kind: "execution", title: execution.command ?? `Execution ${execution.id}`,
+    ...(execution.command ? { command: execution.command } : {}),
+    ...(shellName(execution.command) ? { shell: shellName(execution.command) } : {}), status, startedAt,
     ...(finishedAt === undefined ? {} : { finishedAt }),
     ...(elapsed === undefined ? {} : { elapsedMs: elapsed }),
     summary,

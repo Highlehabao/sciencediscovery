@@ -17,6 +17,7 @@ const { test } = createTest(import.meta.url, { tags: ["category:ut", "os:linux",
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { AddressInfo } from "node:net";
+import { Agent, EnvHttpProxyAgent, ProxyAgent } from "undici";
 
 
 import {
@@ -1283,14 +1284,32 @@ test("model client policy env parsing validates values", () => {
   assert.throws(() => resolveModelClientPolicy({ SCIENCE_AGENT_LLM_MAX_RETRIES: "-1" }));
 });
 
-test("model proxy policy selects the right dispatcher", () => {
-  // "environment" keeps the process default (undefined dispatcher); the other
-  // modes pin one, and an incomplete url policy fails loudly.
-  assert.equal(proxyDispatcher(undefined), undefined);
-  assert.equal(proxyDispatcher({ mode: "environment" }), undefined);
-  assert.notEqual(proxyDispatcher({ mode: "direct" }), undefined);
-  assert.notEqual(proxyDispatcher({ mode: "url", url: "http://pinned.test:3128" }), undefined);
+test("model proxy policy selects an HTTP/1.1 dispatching agent for every mode", () => {
+  // Every mode now pins an HTTP/1.1-only dispatcher (#2772): leaving
+  // "environment" on the process default would keep undici's HTTP/2 ALPN on,
+  // and an idle HTTP/2 socket raises an unowned UND_ERR_INFO error. An
+  // incomplete url policy still fails loudly.
+  for (const policy of [undefined, { mode: "environment" } as ResolvedProxy, { mode: "direct" } as ResolvedProxy,
+    { mode: "url", url: "http://pinned.test:3128" } as ResolvedProxy]) {
+    const dispatcher = proxyDispatcher(policy);
+    assert.notEqual(dispatcher, undefined);
+    assert.equal(typeof dispatcher.close, "function");
+  }
   assert.throws(() => proxyDispatcher({ mode: "url" } as ResolvedProxy), /requires a proxy URL/);
+});
+
+test("a known target applies environment bypass rules even when the endpoint omits its proxy policy", () => {
+  // Loopback and profile noProxy targets must resolve to a direct Agent, not
+  // an EnvHttpProxyAgent that only inspects NO_PROXY and ignores the target's
+  // bypass rules. An unknown target keeps the environment dispatcher.
+  const loopback = proxyDispatcher(undefined, "http://127.0.0.1:4310/v1");
+  assert.ok(loopback instanceof Agent, `loopback target built ${loopback.constructor.name}`);
+  assert.ok(!(loopback instanceof ProxyAgent));
+  assert.ok(!(loopback instanceof EnvHttpProxyAgent));
+  const bypassed = proxyDispatcher({ mode: "environment", noProxy: "bypass.invalid" } as ResolvedProxy, "http://bypass.invalid/v1");
+  assert.ok(bypassed instanceof Agent, `noProxy target built ${bypassed.constructor.name}`);
+  assert.ok(!(bypassed instanceof EnvHttpProxyAgent));
+  assert.ok(proxyDispatcher(undefined) instanceof EnvHttpProxyAgent);
 });
 
 

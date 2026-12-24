@@ -104,6 +104,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
   else if (path === "/api/settings") result = { ...settings, overrides: {} };
   else if (path === "/api/evolve/status") result = { state: "ready", canInitialize: false };
   else if (path === "/api/evolve/runs") result = [];
+  else if (method === "GET" && /^\/api\/sessions\/[^/]+\/background-tasks$/u.test(path)) result = { tasks: [], counts: { active: 0, blocked: 0, paused: 0, completed: 0 } };
   else if (path === "/api/inbox" && method === "POST") result = inbox;
   else if (path === "/api/inbox") result = inbox;
   else if (path === "/api/projects") result = [inbox];
@@ -126,7 +127,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
       },
     });
     return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-  } else if (/^\/api\/sessions\/[^/]+\/(artifact-outputs|artifacts|execution-runs|files|runs)$/u.test(path)) {
+  } else if (/^\/api\/sessions\/[^/]+\/(artifact-directory|artifact-outputs|artifacts|execution-runs|files|runs)$/u.test(path)) {
     // The live run's terminal frame took it out of the server's own listing
     // (F36): a finished run is not a live one, whatever the local mirror
     // still holds.

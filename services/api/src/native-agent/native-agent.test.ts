@@ -26,6 +26,7 @@ import type { AgentTool } from "@sciencediscovery/tools";
 import { Type } from "typebox";
 
 import {
+  appendReviewFeedbackToLastUser,
   configuredMaxParallelToolCalls,
   createNativeAgent,
   setModelTurnStreamerForTest,
@@ -578,6 +579,40 @@ test("shadow context mode runs native assembly but sends byte-compatible legacy 
     assert.equal(contributions, 1);
     assert.doesNotMatch(calls[0]!.systemPrompt, /shadow-only/u);
     assert.match(calls[0]!.systemPrompt, /You are a local science analysis agent/u);
+  } finally {
+    restore();
+  }
+});
+
+test("shadow context rejection still delivers live review feedback on the legacy request", async () => {
+  const feedback = "Audit audit-task-1: Reviewer findings stay on the wire.";
+  const delivered: string[] = [];
+  let contributed = 0;
+  const { calls, streamer } = scriptStreamer([() => textTurn("done")]);
+  const restore = setModelTurnStreamerForTest(streamer);
+  try {
+    const agent = createNativeAgent({
+      ...workspace(),
+      contextAssemblyMode: "shadow",
+      contextContributorFactories: [{
+        id: "shadow.reject",
+        create: ({ scope }) => ({
+          id: "shadow.reject",
+          scopes: [scope],
+          async contribute() {
+            contributed += 1;
+            throw new Error("dynamic assembly failed");
+          },
+        }),
+      }],
+      takeReviewFeedback: () => feedback,
+      reviewFeedbackDelivered: (value) => { delivered.push(value); },
+    } as NativeAgentOptions);
+    await agent.execute("inspect");
+    assert.equal(contributed, 1, "dynamic assembly must have been attempted");
+    assert.equal(calls.length, 1, "the shadow fallback sends exactly one legacy request");
+    assert.ok(JSON.stringify(calls[0]!.history).includes(feedback));
+    assert.deepEqual(delivered, [feedback]);
   } finally {
     restore();
   }
@@ -1552,4 +1587,16 @@ test("native model input observations describe the actual client input", async (
     assert.equal(metrics[0]?.systemPromptBytes, Buffer.byteLength(calls[0]?.systemPrompt ?? "", "utf8"));
     assert.equal(metrics[0]?.selectedSkillCount, 0);
   } finally { restore(); }
+});
+
+test("review feedback appends a text part without flattening image parts", () => {
+  const image = { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } };
+  const feedback = "Audit audit-task-1: Reviewer findings stay on the wire.";
+  const history: AgentHistoryMessage[] = [
+    { role: "user", content: "First turn" },
+    { role: "user", content: [image] },
+  ];
+  const next = appendReviewFeedbackToLastUser(history, feedback);
+  assert.deepEqual(next[1]!.content, [image, { type: "text", text: feedback }]);
+  assert.deepEqual(history[1]!.content, [image], "the input history is not mutated");
 });

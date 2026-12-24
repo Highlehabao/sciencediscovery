@@ -12,15 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { commitsOnEnter } from "../app/ime-enter.js";
 import { PANEL_NUDGE_STEP, PANEL_NUDGE_STRIDE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../app/panel-width.js";
 import type { SidebarResize } from "../app/use-sidebar-width.js";
 import type { WorkspaceActions } from "../app/use-workspace.js";
+import { sessionBackgroundStatus } from "../app/background-tasks.js";
 import { byRecency, untitled } from "../app/session-order.js";
 import { formatStars, REPO_URL, useGithubStars } from "../app/use-github-stars.js";
-import { openFeedback } from "../feedback/open.js";
+import { openFeedbackTab } from "../feedback/open.js";
 import type { Project, Session, SessionActiveRun, WorkbenchSearchResponse, WorkbenchSearchResult } from "../api/types.js";
 import { hasOpenSurface } from "./dialog-escape.js";
 import { SearchDialog, type SearchKindFilter } from "./SearchDialog.js";
@@ -33,6 +34,21 @@ import { SidebarToggle } from "./SidebarToggle.js";
 const searchIcon = new URL("../assets/icons/search.svg", import.meta.url).href;
 const newSessionIcon = new URL("../assets/icons/new-session.svg", import.meta.url).href;
 const migrationIcon = new URL("../assets/icons/migration.svg", import.meta.url).href;
+
+const feedbackComposeIcon = (
+  <svg aria-hidden="true" fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 24 24" width="14">
+    <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.4 2.6a1.9 1.9 0 0 1 2.7 2.7l-8.7 8.7-3.4.7.7-3.4z" />
+  </svg>
+);
+
+const feedbackHistoryIcon = (
+  <svg aria-hidden="true" fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 24 24" width="14">
+    <path d="M3 12a9 9 0 1 0 9-9 9.8 9.8 0 0 0-6.7 2.7L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M12 7v5l4 2" />
+  </svg>
+);
 
 /** One rename in progress, whichever kind of row it started from. A Project
  *  and a Session both rename from a double-click and from their `⋯` menu, and
@@ -210,6 +226,33 @@ export function Sidebar({
   sessionsByProject,
 }: Props) {
   const [menu, setMenu] = useState<MenuState>();
+  const feedbackTrigger = useRef<HTMLButtonElement>(null);
+  const feedbackMenuOpen = menu?.className === "feedback-menu";
+
+  const openFeedbackMenu = (trigger: HTMLButtonElement, initialFocus: "first" | "last") => {
+    const rect = trigger.getBoundingClientRect();
+    const activate = (tab: "compose" | "history") => {
+      // The dialog remembers what had focus when it renders. Hand it the entry
+      // rather than the item that is about to unmount, so closing returns the
+      // focus to the entry instead of body.
+      feedbackTrigger.current?.focus();
+      openFeedbackTab(tab);
+    };
+    setMenu({
+      above: true,
+      anchor: trigger,
+      className: "feedback-menu",
+      initialFocus,
+      items: [
+        { icon: feedbackComposeIcon, label: TEXT.feedback.tab.compose, onSelect: () => activate("compose") },
+        { icon: feedbackHistoryIcon, label: TEXT.feedback.tab.history, onSelect: () => activate("history") },
+      ],
+      keyboard: true,
+      width: rect.width,
+      x: rect.left,
+      y: rect.top,
+    });
+  };
   const [renaming, setRenaming] = useState<Renaming>();
   const [creating, setCreating] = useState(false);
   /** Folded-up Projects, by id. Empty means every fold is open — the state a
@@ -340,6 +383,7 @@ export function Sidebar({
     const active = session.id === activeSessionId;
     const editing = renaming?.kind === "session" && renaming.session.id === session.id;
     const activeRun = sessionRuns?.[session.id];
+    const backgroundState = sessionBackgroundStatus(session.background);
     // The Session's own state, not the open view's: a background run keeps its
     // indicator, and its 归档 entry is inert for the same reason. One read for
     // the menu's four uses, so the label, hint and note cannot disagree.
@@ -370,6 +414,20 @@ export function Sidebar({
               title={TEXT.sidebar.runStatus[activeRun.status]}
             >
               {activeRun.status === "blocked" ? "!" : null}
+            </span>
+          )}
+          {backgroundState === undefined ? null : (
+            <span
+              aria-label={TEXT.sidebar.backgroundStatus[backgroundState]}
+              className={`side-bg-status is-${backgroundState}`}
+              role="img"
+              title={TEXT.sidebar.backgroundStatus[backgroundState]}
+            >
+              {backgroundState === "running" && activeRun === undefined ? (
+                <span aria-hidden="true" className="side-bg-spinner" />
+              ) : null}
+              {backgroundState === "blocked" ? <span aria-hidden="true" className="side-bg-mark">!</span> : null}
+              {backgroundState === "paused" ? <span aria-hidden="true" className="side-bg-mark">Ⅱ</span> : null}
             </span>
           )}
           {editing ? null : <span className="side-session-time">{stamp(session)}</span>}
@@ -667,15 +725,45 @@ export function Sidebar({
           {stars === undefined ? null : <span className="side-star-count">{formatStars(stars)}</span>}
         </a>
         <button
+          aria-expanded={feedbackMenuOpen}
+          aria-haspopup="menu"
           aria-label={TEXT.feedback.entry}
           className="side-feedback"
-          onClick={() => openFeedback()}
+          onClick={(event) => {
+            const trigger = event.currentTarget;
+            if (menu?.anchor === trigger) {
+              setMenu(undefined);
+              return;
+            }
+            openFeedbackMenu(trigger, "first");
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+            event.preventDefault();
+            const trigger = event.currentTarget;
+            if (menu?.anchor === trigger) {
+              const entries = [...document.querySelectorAll<HTMLButtonElement>(
+                '.feedback-menu button[role="menuitem"]:not([disabled])',
+              )];
+              const target = event.key === "ArrowUp" || event.key === "End" ? entries.length - 1 : 0;
+              entries[target]?.focus();
+              return;
+            }
+            openFeedbackMenu(trigger, event.key === "ArrowUp" || event.key === "End" ? "last" : "first");
+          }}
+          ref={feedbackTrigger}
           title={TEXT.feedback.entry}
           type="button"
         >
-          <svg aria-hidden="true" fill="none" height="16" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24" width="16">
-            <path d="M4 6h16v10H8l-4 4z" />
-          </svg>
+          {feedbackMenuOpen ? (
+            <svg aria-hidden="true" fill="none" height="16" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="16">
+              <path d="m6 15 6-6 6 6" />
+            </svg>
+          ) : (
+            <svg aria-hidden="true" fill="none" height="16" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24" width="16">
+              <path d="M4 6h16v10H8l-4 4z" />
+            </svg>
+          )}
           <span>{TEXT.feedback.entry}</span>
         </button>
       </div>

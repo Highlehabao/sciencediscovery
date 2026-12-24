@@ -1320,10 +1320,13 @@ test("SessionStore persists the global Reviewer switch and per-Session automatic
   await store.load();
   assert.deepEqual(store.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "record" });
 
-  await store.updateReviewerSpecialistSettings({ enabled: true, feedbackPolicy: "suggest" });
-  assert.deepEqual(store.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "suggest" });
+  await assert.rejects(
+    store.updateReviewerSpecialistSettings({ enabled: true, feedbackPolicy: "suggest" }),
+    /feedback policy is read-only; completed reviews always use record/,
+  );
+  assert.deepEqual(store.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "record" });
   assert.equal((await readPersistedCatalog(tempRoot)).reviewerSpecialistEnabled, true);
-  assert.equal((await readPersistedCatalog(tempRoot)).reviewerSpecialistFeedbackPolicy, "suggest");
+  assert.equal((await readPersistedCatalog(tempRoot)).reviewerSpecialistFeedbackPolicy, "record");
   const project = await store.createProject("Reviewer settings");
   const session = await store.createSession(project.id, "Quick by default", {}, {}, { allowUnconfiguredModel: true });
   assert.deepEqual(store.getSessionReviewerSpecialistSettings(session.id), {
@@ -1344,13 +1347,13 @@ test("SessionStore persists the global Reviewer switch and per-Session automatic
 
   const reopened = new SessionStore(tempRoot);
   await reopened.load();
-  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "suggest" });
+  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "record" });
   assert.deepEqual(reopened.getSessionReviewerSpecialistSettings(session.id), {
     automaticReviewEnabled: false,
     level: "deep",
   });
   await reopened.updateReviewerSpecialistSettings({ enabled: false });
-  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: false, feedbackPolicy: "suggest" });
+  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: false, feedbackPolicy: "record" });
   const disabledReload = new SessionStore(tempRoot);
   await disabledReload.load();
   assert.equal(disabledReload.getReviewerSpecialistSettings().enabled, false);
@@ -1366,6 +1369,31 @@ test("SessionStore persists the global Reviewer switch and per-Session automatic
     store.updateReviewerSpecialistSettings({ enabled: true, feedbackPolicy: "unsafe" }),
     /feedback policy must be record, explain, suggest, or repair/,
   );
+  store.close(); reopened.close(); disabledReload.close();
+});
+
+test("legacy Reviewer feedback policy stays readable but cannot be changed", async (context) => {
+  const tempRoot = resolve(process.cwd(), ".tmp", `reviewer-legacy-policy-${Date.now()}-${process.pid}`);
+  await mkdir(tempRoot, { recursive: true });
+  context.after(() => rm(tempRoot, { force: true, recursive: true }));
+  const store = new SessionStore(tempRoot);
+  await store.load();
+  const catalog = await readPersistedCatalog(tempRoot);
+  catalog.reviewerSpecialistFeedbackPolicy = "suggest";
+  const database = new DatabaseSync(resolve(tempRoot, "catalog.sqlite"));
+  database.prepare("UPDATE catalog_state SET json = ? WHERE id = 1").run(JSON.stringify(catalog));
+  database.close();
+  const reopened = new SessionStore(tempRoot);
+  await reopened.load();
+  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "suggest" });
+  await assert.rejects(
+    reopened.updateReviewerSpecialistSettings({ enabled: true, feedbackPolicy: "repair" }),
+    /feedback policy is read-only; completed reviews always use record/,
+  );
+  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "suggest" });
+  await reopened.updateReviewerSpecialistSettings({ enabled: true, feedbackPolicy: "suggest" });
+  assert.deepEqual(reopened.getReviewerSpecialistSettings(), { enabled: true, feedbackPolicy: "suggest" });
+  reopened.close(); store.close();
 });
 
 test("catalogs without a Reviewer switch enable automatic review on migration", async (context) => {
@@ -3933,6 +3961,50 @@ test("listSessionArtifactOutputs returns only declared, live Artifact versions f
   }]);
   assert.deepEqual(store.listSessionArtifactOutputs(second.id).map((item) => item.version.id), [secondOutput.version.id]);
   assert.throws(() => store.listSessionArtifactOutputs("missing"), /Session not found/);
+});
+
+test("listSessionArtifactDirectory returns all live Artifact versions including uploads in one pass", async (context) => {
+  const tempRoot = resolve(process.cwd(), ".tmp", `artifact-directory-${Date.now()}-${process.pid}`);
+  await mkdir(tempRoot, { recursive: true });
+  context.after(async () => {
+    await rm(tempRoot, { force: true, recursive: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EBUSY") throw error;
+    });
+  });
+  const store = new SessionStore(tempRoot);
+  await store.load();
+  const project = await store.createProject("Artifact directory");
+  const first = await store.createSession(project.id, "First", {}, {}, { allowUnconfiguredModel: true });
+  const second = await store.createSession(project.id, "Second", {}, {}, { allowUnconfiguredModel: true });
+  const runOutput = await store.createArtifactVersion({
+    content: { hash: "a".repeat(64), size: 1 }, kind: "dataset", logicalName: "result.csv", mediaType: "text/csv",
+    sessionId: first.id, turnId: "run-first",
+  });
+  const uploadV1 = await store.createArtifactVersion({
+    content: { hash: "b".repeat(64), size: 1 }, kind: "dataset", logicalName: "upload.csv", mediaType: "text/csv",
+    origin: "user_upload", sessionId: first.id,
+  });
+  const uploadV2 = await store.createArtifactVersion({
+    artifactId: uploadV1.artifact.id,
+    baseVersionId: uploadV1.version.id,
+    content: { hash: "c".repeat(64), size: 1 }, kind: "dataset", logicalName: "upload.csv", mediaType: "text/csv",
+    origin: "user_upload", sessionId: first.id,
+  });
+  await store.createArtifactVersion({
+    content: { hash: "d".repeat(64), size: 1 }, forceNewArtifact: true, kind: "dataset", logicalName: "other.csv",
+    mediaType: "text/csv", sessionId: second.id, turnId: "run-second",
+  });
+  const removed = await store.createArtifactVersion({
+    content: { hash: "e".repeat(64), size: 1 }, kind: "dataset", logicalName: "removed.csv", mediaType: "text/csv",
+    origin: "user_upload", sessionId: first.id,
+  });
+  await store.deleteArtifact(project.id, removed.artifact.id);
+
+  assert.deepEqual(
+    store.listSessionArtifactDirectory(first.id).map((item) => item.version.id).sort(),
+    [runOutput.version.id, uploadV1.version.id, uploadV2.version.id].sort(),
+  );
+  assert.throws(() => store.listSessionArtifactDirectory("missing"), /Session not found/);
 });
 
 test("a new Session cannot silently continue another Session's Artifact chain by path", async (context) => {
