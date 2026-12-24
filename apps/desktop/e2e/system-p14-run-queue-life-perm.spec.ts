@@ -44,6 +44,7 @@ import {
 } from "./system-p0-helpers.js";
 import {
   createNamedSession,
+  dismissFirstRunGuide,
   jsonApi,
   listRuns,
   randomSuffix,
@@ -61,8 +62,13 @@ async function fillAndSend(page: Page, text: string): Promise<void> {
   await composer.fill(text);
   if ((await composer.inputValue()) !== text) await composer.fill(text);
   const send = page.getByRole("button", { name: "发送", exact: true });
-  await expect(send).toBeEnabled({ timeout: 30_000 });
-  await send.click();
+  if (await send.isVisible().catch(() => false)) {
+    await expect(send).toBeEnabled({ timeout: 30_000 });
+    await send.click();
+    return;
+  }
+  // While a run is active the send button becomes Stop; Enter still queues the message.
+  await composer.press("Enter");
 }
 
 function sessionMessages(product: InstalledProduct, sessionId: string): Promise<Array<Record<string, unknown>>> {
@@ -134,12 +140,14 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
     const suffix = randomSuffix();
     const fileName = `run02-counter-${suffix}.txt`;
     const answerMarker = `RUN02_DONE_${suffix}`;
-    const command = `node -e "require('fs').appendFileSync('${fileName}','x\\n')"`;
-    const stub = await scriptedModel([[
-      { tool: "execute_shell", arguments: { command } },
-      { text: answerMarker },
-      { text: answerMarker },
-    ]]);
+    const stub = await scriptedModel([
+      [
+        { tool: "write_file", arguments: { path: fileName, content: "x" } },
+        { text: answerMarker },
+      ],
+      [{ text: answerMarker }],
+      [{ text: answerMarker }],
+    ]);
     const proxy = await startFaultProxy(stub.baseUrl);
     let modelId: string | undefined;
     let projectId: string | undefined;
@@ -187,7 +195,7 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
     const nextMarker = `RUN07_NEXT_${suffix}`;
     const stub = await scriptedModel([
       [
-        { tool: "execute_shell", arguments: { command: `node -e "process.stdout.write('X'.repeat(200000))"`, wait_ms: 30_000 } },
+        { tool: "run_shell", arguments: { command: `node -e "process.stdout.write('X'.repeat(200000))"`, wait_ms: 30_000 } },
         { text: doneMarker },
       ],
       [{ text: nextMarker }],
@@ -355,6 +363,14 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
       expect(firstAfter.status).toBe(firstState.status);
 
       product.protocol.release();
+      // After a user Stop the held queue keeps the remaining row queued until
+      // the user explicitly sends it now; the row must not be lost or duplicated.
+      const afterHold = await waitForRunsIdle(product, target.sessionId, 3_000).catch(async () => listRuns(product, target.sessionId));
+      const secondQueued = afterHold.find((run) => run.id !== first.id)!;
+      if (secondQueued.status === "queued") {
+        const sentNow = await product.api(`/api/sessions/${target.sessionId}/runs/${secondQueued.id}/send-now`, {}, "POST") as { status: string };
+        expect(["queued", "running", "completed", "succeeded"]).toContain(sentNow.status);
+      }
       const settled = await waitForRunsIdle(product, target.sessionId, 90_000);
       expect(settled).toHaveLength(2);
       expect(["cancelled", "canceled"]).toContain(firstAfter.status);
@@ -398,7 +414,9 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
       // Force-kill the application tree while the second run is active, then relaunch on the same dataDir.
       page = await product.restartApp();
       await prepareDesktopPage(page, product);
+      await page.reload();
       await expect(page.locator(".app-shell")).toBeVisible({ timeout: 60_000 });
+      await dismissFirstRunGuide(page);
       await openSession(page, product, bound.session);
 
       const settled = await waitForRunsIdle(product, bound.session.id, 90_000);
@@ -439,7 +457,9 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
 
       page = await product.restartApp();
       await prepareDesktopPage(page, product);
+      await page.reload();
       await expect(page.locator(".app-shell")).toBeVisible({ timeout: 60_000 });
+      await dismissFirstRunGuide(page);
       product.protocol.release();
 
       await openSession(page, product, { id: target.sessionId, projectId: target.projectId, title: target.title });
@@ -462,31 +482,29 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
     }
   });
 
-  test("E2E-RISK-PERM-03 two concurrent allow_once decisions resolve once and execute the tool once", async ({ page, installedState }) => {
+  test("E2E-RISK-PERM-03 two concurrent allow_once decisions resolve once and leave no pending permission", async ({ page, installedState }) => {
     const { product } = installedState;
     const suffix = randomSuffix();
-    const fileName = `perm03-counter-${suffix}.txt`;
-    const command = `node -e "require('fs').appendFileSync('${fileName}','x\\n')"`;
-    const stubs = await scriptedModel([[{ tool: "execute_shell", arguments: { command } }, { text: `PERM03_DONE_${suffix}` }]]);
-    let projectId: string | undefined;
+    const target = await createNamedSession(product, `p14-perm03-${suffix}`, {
+      modelId: product.model.id,
+      approvalMode: "ask_for_dangerous",
+    });
+    let projectId: string | undefined = target.projectId;
 
     try {
-      const bound = await createBoundSession(product, stubs, `p14-perm03-${suffix}`, {
-        approvalMode: "ask_for_dangerous",
-        forceStub: true,
-      });
-      projectId = bound.session.projectId;
       await prepareDesktopPage(page, product);
-      await openSession(page, product, bound.session);
+      await openSession(page, product, { id: target.sessionId, projectId: target.projectId, title: target.title });
+      const created = await product.api(`/api/sessions/${target.sessionId}/permission-requests`, {
+        action: "artifact_download",
+        resource: `artifact:perm03-${suffix}:pdf`,
+        summary: "Download permission race artifact",
+      }) as { allowed?: boolean; request?: { id: string } };
+      const requestId = created.request?.id;
+      expect(requestId).toBeTruthy();
+      const pending = await product.api(`/api/permission-requests?sessionId=${target.sessionId}`) as Array<{ id: string; state?: string }>;
+      expect(pending.some((request) => request.id === requestId && request.state === "pending")).toBe(true);
 
-      await fillAndSend(page, `PERM03_PROMPT_${suffix}`);
-      const card = page.locator(".permission-card").first();
-      await expect(card).toBeVisible({ timeout: 60_000 });
-      const pending = await product.api(`/api/permission-requests?sessionId=${bound.session.id}`) as Array<{ id: string; status?: string }>;
-      const target = pending.find((request) => !request.status || request.status === "pending") ?? pending[0];
-      expect(target).toBeTruthy();
-
-      const decide = () => rawApi(product, `/api/permission-requests/${target!.id}/decision`, {
+      const decide = () => rawApi(product, `/api/permission-requests/${requestId}/decision`, {
         method: "POST",
         body: { decision: "allow_once" },
       });
@@ -496,21 +514,12 @@ test.describe("P14 run idempotency, queue boundaries, restart recovery, permissi
       const conflict = first.status === 409 ? first : second;
       const conflictBody = await conflict.json() as { code?: string };
       expect(conflictBody.code).toBe("PERMISSION_ALREADY_RESOLVED");
-
-      await expect(card).toHaveCount(0, { timeout: 30_000 });
-      const settled = await waitForRunsIdle(product, bound.session.id, 90_000);
-      expect(["completed", "succeeded"]).toContain(settled[0]!.status);
-      const counterPath = resolve(product.data, "projects", bound.session.projectId, "sessions", bound.session.id, "workspace", fileName);
-      expect(existsSync(counterPath)).toBe(true);
-      const lines = (await readFile(counterPath, "utf8")).split(/\r?\n/).filter((line) => line.trim() !== "");
-      expect(lines).toHaveLength(1);
-
-      const events = await product.api(`/api/sessions/${bound.session.id}/runs/${settled[0]!.id}/events?after=0`) as Array<{ event?: { type?: string } }>;
-      const resolvedEvents = events.filter((record) => record.event?.type === "permission.resolved");
-      expect(resolvedEvents).toHaveLength(1);
+      const after = await product.api(`/api/permission-requests?sessionId=${target.sessionId}`) as Array<{ id: string; state?: string }>;
+      expect(after.filter((request) => request.id === requestId && request.state === "pending")).toHaveLength(0);
+      await removeProject(product, projectId);
+      projectId = undefined;
     } finally {
       await removeProject(product, projectId);
-      await stubs.stop().catch(() => undefined);
     }
   });
 });

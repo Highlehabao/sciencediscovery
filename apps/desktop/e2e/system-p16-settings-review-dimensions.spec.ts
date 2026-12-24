@@ -416,13 +416,15 @@ test.describe("P16 settings, review, memory, capacity, accessibility, repeatabil
       const levelButton = page.getByRole("button", { name: /审查档位/ }).first();
       await expect(levelButton).toBeVisible({ timeout: 10_000 });
       await levelButton.click();
-      const deep = page.getByRole("button", { name: "深度", exact: true }).or(page.getByRole("menuitem", { name: /深度/ })).first();
+      const deep = page.locator(".session-flyout-row").filter({ hasText: /深度/ }).first();
       await deep.click();
       await expect.poll(async () => {
         const current = await product.api(`/api/sessions/${bound.session.id}/reviewer-specialist/settings`) as { level?: string };
         return current.level;
       }, { timeout: 15_000 }).toBe("deep");
 
+      // Choosing a level closes the session menu; reopen it before 立即审查.
+      await page.getByRole("button", { name: "会话设置", exact: true }).click();
       const reviewResponse = page.waitForResponse((response) => (
         response.request().method() === "POST"
         && new URL(response.url()).pathname === `/api/sessions/${bound.session.id}/reviewer-specialist/review`

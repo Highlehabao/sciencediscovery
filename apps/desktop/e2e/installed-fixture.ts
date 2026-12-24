@@ -11,7 +11,7 @@ import { test as base, chromium, expect, type Browser, type BrowserContext, type
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -100,8 +100,10 @@ async function findMainPage(browser: Browser, timeoutMs = 120_000): Promise<{ co
 
 async function completeWizardIfPresent(page: Page, timeoutMs = 120_000): Promise<void> {
   if (!page.url().endsWith("wizard.html")) return;
-  const confirmBtn = page.locator("button.wizard-primary, button[type='submit'], button").filter({ hasText: /继续|下一步|完成|开始|Continue|Next/i }).first();
+  const confirmBtn = page.locator("#next, button.wizard-primary, button[type='submit'], button").filter({ hasText: /继续|下一步|完成|开始|Continue|Next/i }).first();
   await expect(confirmBtn).toBeVisible({ timeout: 30_000 });
+  // The data-dir wizard keeps Next disabled until its async directory check passes.
+  await expect.poll(() => confirmBtn.isEnabled(), { timeout: 60_000 }).toBe(true);
   await confirmBtn.click();
   await expect.poll(() => page.url().startsWith("http://127.0.0.1:") || page.url().startsWith("http://localhost:"), { timeout: timeoutMs }).toBe(true);
 }
@@ -150,6 +152,12 @@ export const test = base.extend<{
       mkdir(localAppData, { recursive: true }),
       mkdir(dataDir, { recursive: true }),
     ]);
+    // Optional local-reproduction aid: reuse a pre-provisioned starter scientific
+    // environment instead of waiting for first-run provisioning in the temp dataDir.
+    const seededEnvs = process.env.SD_E2E_SEED_SCIENTIFIC_ENVS?.trim();
+    if (seededEnvs && existsSync(seededEnvs)) {
+      await symlink(seededEnvs, join(dataDir, "scientific-envs"), "junction").catch(() => undefined);
+    }
 
     // Local OpenAI-compatible protocol fixture for deterministic model assertions inside the installed client.
     const calls: string[] = [];
@@ -203,7 +211,7 @@ export const test = base.extend<{
 
     const launchInstalled = async (): Promise<{ child: ChildProcess; browser: Browser; page: Page }> => {
       cdpPort = await reserveFreePort();
-      const spawned = spawn(exe, [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`], {
+      const spawned = spawn(exe, [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`, "--ignore-certificate-errors"], {
         env: {
           ...process.env,
           APPDATA: appData,
